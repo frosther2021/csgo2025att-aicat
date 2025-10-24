@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<title>Jogo 3D de Tiro com Three.js - Melhorado</title>
+<style>
+  body { margin: 0; overflow: hidden; cursor: none; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+<script>
+  let scene, camera, renderer;
+  let bullets = [], targets = [], inimigos = [];
+  let keys = {};
+  let playerYaw = 0;
+  let vida = 3; // vidas do personagem
+  let armaJogador;
+
+  init();
+  animate();
+
+  function init() {
+    scene = new THREE.Scene();
+
+    camera = new THREE.PerspectiveCamera(
+      75,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      1000
+    );
+    camera.position.set(0, 1.6, 5);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.HemisphereLight(0xffffff, 0x444444);
+    scene.add(light);
+
+    const groundGeo = new THREE.PlaneGeometry(100, 100);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    // Criar alvos vermelhos (agora personagens)
+    for (let i = 0; i < 10; i++) {
+      const personagem = createInimigo();
+      personagem.position.set(
+        (Math.random() - 0.5) * 50,
+        1,
+        (Math.random() - 0.5) * 50
+      );
+      scene.add(personagem);
+      inimigos.push(personagem);
+    }
+
+    // Criar arma do personagem
+    armaJogador = createArmaDetalhada();
+    scene.add(armaJogador);
+
+    // Eventos
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+    document.body.addEventListener('click', () => {
+      document.body.requestPointerLock();
+    });
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === document.body) {
+        document.addEventListener('mousemove', onMouseMove, false);
+      } else {
+        document.removeEventListener('mousemove', onMouseMove, false);
+      }
+    });
+    document.addEventListener('keydown', (e) => { keys[e.code] = true; });
+    document.addEventListener('keyup', (e) => { keys[e.code] = false; });
+    document.addEventListener('click', shoot);
+  }
+
+  // Função para criar inimigo (personagem de tiro)
+  function createInimigo() {
+    const grupo = new THREE.Group();
+
+    // Corpo principal
+    const corpoGeo = new THREE.BoxGeometry(0.8, 1.2, 0.4);
+    const corpoMat = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+    const corpo = new THREE.Mesh(corpoGeo, corpoMat);
+    grupo.add(corpo);
+
+    // Cabeça
+    const cabecaGeo = new THREE.SphereGeometry(0.3, 16, 16);
+    const cabecaMat = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+    const cabeca = new THREE.Mesh(cabecaGeo, cabecaMat);
+    cabeca.position.y = 1.2;
+    grupo.add(cabeca);
+
+    // Arma do inimigo
+    const arma = createArmaDetalhada(0x880000);
+    arma.position.set(0.4, 0.2, 0);
+    grupo.add(arma);
+
+    // Para movimentar depois
+    grupo.userData = { velocidade: new THREE.Vector3() };
+
+    return grupo;
+  }
+
+  // Função para criar arma detalhada (do jogador ou inimigos)
+  function createArmaDetalhada(cor = 0x333333) {
+    const group = new THREE.Group();
+
+    // Cano
+    const canoGeo = new THREE.BoxGeometry(0.2, 0.2, 1);
+    const canoMat = new THREE.MeshStandardMaterial({ color: cor });
+    const cano = new THREE.Mesh(canoGeo, canoMat);
+    cano.position.z = -0.5;
+    group.add(cano);
+
+    // Corpo
+    const corpoGeo = new THREE.BoxGeometry(0.3, 0.1, 0.6);
+    const corpoMat = new THREE.MeshStandardMaterial({ color: cor });
+    const corpo = new THREE.Mesh(corpoGeo, corpoMat);
+    corpo.position.z = -0.3;
+    group.add(corpo);
+
+    // Puxador
+    const handleGeo = new THREE.BoxGeometry(0.2, 0.4, 0.1);
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+    const handle = new THREE.Mesh(handleGeo, handleMat);
+    handle.position.set(0, -0.3, -0.2);
+    group.add(handle);
+
+    return group;
+  }
+
+  function onMouseMove(e) {
+    playerYaw -= e.movementX * 0.002;
+  }
+
+  function shoot() {
+    const projGeo = new THREE.SphereGeometry(0.2, 8, 8);
+    const projMat = new THREE.MeshStandardMaterial({ color: 0xffff00 });
+    const proj = new THREE.Mesh(projGeo, projMat);
+    proj.position.copy(camera.position);
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    proj.userData = { velocity: dir.clone().multiplyScalar(0.7) };
+    scene.add(proj);
+    bullets.push(proj);
+  }
+
+  // Função para reiniciar inimigos após serem destruídos
+  function respawnInimigo(inimigo) {
+    inimigo.position.set(
+      (Math.random() - 0.5) * 50,
+      1,
+      (Math.random() - 0.5) * 50
+    );
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    // Atualiza rotação da câmera
+    camera.rotation.y = playerYaw;
+
+    // Movimentos
+    const forward = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, playerYaw, 0));
+    const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, playerYaw, 0));
+    if (keys['KeyW']) camera.position.addScaledVector(forward, 0.1);
+    if (keys['KeyS']) camera.position.addScaledVector(forward, -0.1);
+    if (keys['KeyA']) camera.position.addScaledVector(right, -0.1);
+    if (keys['KeyD']) camera.position.addScaledVector(right, 0.1);
+
+    // Atualiza arma do jogador
+    if (armaJogador) {
+      armaJogador.position.copy(camera.position);
+      armaJogador.rotation.y = playerYaw;
+      const offset = new THREE.Vector3(0, -0.2, -0.5).applyEuler(new THREE.Euler(0, playerYaw, 0));
+      armaJogador.position.add(offset);
+    }
+
+    // Movimento projéteis
+    for (let i=bullets.length-1; i>=0; i--) {
+      const b = bullets[i];
+      b.position.add(b.userData.velocity);
+      if (b.position.length() > 100) {
+        scene.remove(b);
+        bullets.splice(i,1);
+        continue;
+      }
+      // Verifica colisão com inimigos
+      for (let j=inimigos.length-1; j>=0; j--) {
+        const inimigo = inimigos[j];
+        if (b.position.distanceTo(inimigo.position) < 1.2) {
+          // "Dano" ao inimigo
+          scene.remove(inimigo);
+          inimigos.splice(j,1);
+          scene.remove(b);
+          bullets.splice(i,1);
+          // Reaparece inimigo
+          const novoInimigo = createInimigo();
+          respawnInimigo(novoInimigo);
+          scene.add(novoInimigo);
+          inimigos.push(novoInimigo);
+          break;
+        }
+      }
+    }
+
+    // Movimento inimigos (padrão ou aleatório)
+    inimigos.forEach(inimigo => {
+      // Movimento simples para cima/baixo aleatório
+      if (!inimigo.userData.velocidade) inimigo.userData.velocidade = new THREE.Vector3();
+      if (!inimigo.userData.direcao) {
+        inimigo.userData.direcao = Math.random() > 0.5 ? 1 : -1;
+      }
+      inimigo.position.x += inimigo.userData.direcao * 0.01;
+      if (inimigo.position.x > 25 || inimigo.position.x < -25) {
+        inimigo.userData.direcao *= -1;
+      }
+      // Se estiver perto do jogador, atira
+      const distancia = inimigo.position.distanceTo(camera.position);
+      if (distancia < 20 && Math.random() < 0.005) {
+        atiraDeInimigo(inimigo);
+      }
+    });
+
+    // Verifica se inimigos atiram em você
+    // (implementado na função atiraDeInimigo)
+
+    // Exibir vida
+    // Aqui você pode desenhar na tela ou fazer um overlay
+    // Para simplicidade, vamos usar console.log
+    document.title = "Vidas: " + vida;
+
+    renderer.render(scene, camera);
+  }
+
+  // Inimigo atira em você
+  function atiraDeInimigo(inimigo) {
+    const projGeo = new THREE.SphereGeometry(0.2, 8, 8);
+    const projMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const proj = new THREE.Mesh(projGeo, projMat);
+    proj.position.copy(inimigo.position);
+    const dir = new THREE.Vector3();
+    dir.subVectors(camera.position, inimigo.position).normalize();
+    proj.userData = { velocity: dir.multiplyScalar(0.5), inimigo: true };
+    scene.add(proj);
+    bullets.push(proj);
+  }
+
+  // Quando uma bala atinge o jogador
+  function verificaTiroEmJogador(proj) {
+    if (proj.position.distanceTo(camera.position) < 1) {
+      // Perde vida
+      vida--;
+      scene.remove(proj);
+      bullets.splice(bullets.indexOf(proj), 1);
+      if (vida <= 0) {
+        alert("Game Over!");
+        window.location.reload();
+      }
+    }
+  }
+
+</script>
+</body>
+</html>
